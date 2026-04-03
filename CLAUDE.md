@@ -14,5 +14,5 @@ This repo belongs to a kid who is learning to code by building games with Claude
 - **Never explain git concepts** unless the user specifically asks
 - **Deploy by pushing to main** — GitHub Pages serves from the `main` branch root, so files pushed there are instantly playable
 - Keep everything in a single HTML file per game — no build steps, no npm, no frameworks
-- When a game is ready, tell the user the GitHub Pages link so they can play it immediately
+- **Always give the user the full GitHub Pages link** to play the game after every change, in the format `https://nischalsuresh.github.io/game/<filename>.html`
 - Keep code simple and readable — this is a learning environment

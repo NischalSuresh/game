@@ -74,6 +74,7 @@
     const paddle = { w: 100, h: 14, y: 0, x: 0 };
     const ball = { r: 8, x: 0, y: 0, vx: 0, vy: 0 };
 
+    // Special powers: 'bomb' blasts nearby bricks, 'laser' destroys whole row, 'mystery' is normal but shiny
     const BRICK_ROWS = 3;
     const BRICK_COLS = 12;
     const BRICK_GAP = 6;
@@ -81,6 +82,7 @@
     const ROW_SCORES = [30, 20, 10];
 
     let bricks = [];
+    let explosions = []; // visual effects
     let BRICK_W, BRICK_H, BRICK_OFFSET_X, BRICK_OFFSET_Y;
 
     function computeBricks() {
@@ -93,14 +95,71 @@
     function initBricks() {
       computeBricks();
       bricks = [];
-      for (let r = 0; r < BRICK_ROWS; r++)
-        for (let c = 0; c < BRICK_COLS; c++)
+      explosions = [];
+
+      // Pick a few random spots for special bricks
+      const total = BRICK_ROWS * BRICK_COLS;
+      const bombSlots = new Set();
+      const laserSlots = new Set();
+      while (bombSlots.size < 4) bombSlots.add(Math.floor(Math.random() * total));
+      while (laserSlots.size < 3) {
+        const s = Math.floor(Math.random() * total);
+        if (!bombSlots.has(s)) laserSlots.add(s);
+      }
+
+      let i = 0;
+      for (let r = 0; r < BRICK_ROWS; r++) {
+        for (let c = 0; c < BRICK_COLS; c++) {
+          let power = null;
+          if (bombSlots.has(i)) power = 'bomb';
+          else if (laserSlots.has(i)) power = 'laser';
+
           bricks.push({
             x: BRICK_OFFSET_X + c * (BRICK_W + BRICK_GAP),
             y: BRICK_OFFSET_Y + r * (BRICK_H + BRICK_GAP),
             w: BRICK_W, h: BRICK_H,
-            color: ROW_COLORS[r], points: ROW_SCORES[r], alive: true,
+            row: r, col: c,
+            color: ROW_COLORS[r],
+            points: power ? 50 : ROW_SCORES[r],
+            power,
+            alive: true,
           });
+          i++;
+        }
+      }
+    }
+
+    function triggerBomb(b) {
+      // Blast radius — destroy all bricks within ~2 brick widths
+      const blastR = (BRICK_W + BRICK_GAP) * 2.2;
+      const cx = b.x + b.w / 2;
+      const cy = b.y + b.h / 2;
+      bricks.forEach(other => {
+        if (!other.alive) return;
+        const ox = other.x + other.w / 2;
+        const oy = other.y + other.h / 2;
+        const dist = Math.sqrt((ox - cx) ** 2 + (oy - cy) ** 2);
+        if (dist < blastR) {
+          other.alive = false;
+          score += other.points;
+          explosions.push({ x: ox, y: oy, r: 0, maxR: blastR * 0.6, alpha: 1, color: '#ff4500' });
+        }
+      });
+      scoreEl.textContent = score;
+      // Big explosion at center
+      explosions.push({ x: cx, y: cy, r: 0, maxR: blastR, alpha: 1, color: '#ff6600' });
+    }
+
+    function triggerLaser(b) {
+      // Destroy the entire row
+      const row = b.row;
+      bricks.forEach(other => {
+        if (!other.alive || other.row !== row) return;
+        other.alive = false;
+        score += other.points;
+        explosions.push({ x: other.x + other.w/2, y: other.y + other.h/2, r: 0, maxR: BRICK_H * 2, alpha: 1, color: '#00ffff' });
+      });
+      scoreEl.textContent = score;
     }
 
     function resetBall() {
@@ -160,6 +219,14 @@
 
     function update() {
       if (gameState !== 'playing') return;
+
+      // Update explosions
+      explosions.forEach(e => {
+        e.r += (e.maxR - e.r) * 0.15;
+        e.alpha -= 0.04;
+      });
+      explosions = explosions.filter(e => e.alpha > 0);
+
       ball.x += ball.vx; ball.y += ball.vy;
 
       if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx = Math.abs(ball.vx); }
@@ -198,6 +265,10 @@
           score += b.points;
           scoreEl.textContent = score;
           resolveBrickCollision(b);
+          if (b.power === 'bomb') triggerBomb(b);
+          if (b.power === 'laser') triggerLaser(b);
+          // recount after power trigger
+          bricksLeft = bricks.filter(x => x.alive).length;
           break;
         }
       }
@@ -220,24 +291,68 @@
       ctx.closePath();
     }
 
+    function drawBrickLabel(b, text) {
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.font = `bold ${Math.floor(b.h * 0.7)}px Arial`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, b.x + b.w / 2, b.y + b.h / 2);
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+    }
+
     function draw() {
       ctx.clearRect(0, 0, W, H);
 
+      // Explosions
+      explosions.forEach(e => {
+        const grad = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, e.r);
+        grad.addColorStop(0, `rgba(255,255,200,${e.alpha})`);
+        grad.addColorStop(0.4, `${e.color}${Math.floor(e.alpha * 200).toString(16).padStart(2,'0')}`);
+        grad.addColorStop(1, `rgba(0,0,0,0)`);
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+      });
+
+      // Bricks
       for (const b of bricks) {
         if (!b.alive) continue;
         drawRoundRect(b.x, b.y, b.w, b.h, 4);
-        ctx.fillStyle = b.color; ctx.fill();
-        const g = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
-        g.addColorStop(0, 'rgba(255,255,255,0.3)');
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g; ctx.fill();
+
+        if (b.power === 'bomb') {
+          // Orange-red bomb brick with pulsing glow
+          ctx.fillStyle = '#ff4500'; ctx.fill();
+          ctx.shadowColor = '#ff6600';
+          ctx.shadowBlur = 10 + Math.sin(Date.now() * 0.005) * 6;
+          ctx.fillStyle = '#ff4500'; ctx.fill();
+          ctx.shadowBlur = 0;
+          drawBrickLabel(b, '💣');
+        } else if (b.power === 'laser') {
+          // Cyan laser brick
+          ctx.fillStyle = '#00e5ff'; ctx.fill();
+          ctx.shadowColor = '#00ffff';
+          ctx.shadowBlur = 10 + Math.sin(Date.now() * 0.007) * 6;
+          ctx.fillStyle = '#00e5ff'; ctx.fill();
+          ctx.shadowBlur = 0;
+          drawBrickLabel(b, '⚡');
+        } else {
+          ctx.fillStyle = b.color; ctx.fill();
+          const g = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+          g.addColorStop(0, 'rgba(255,255,255,0.3)');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g; ctx.fill();
+        }
       }
 
+      // Paddle
       const pGrad = ctx.createLinearGradient(paddle.x, paddle.y, paddle.x, paddle.y + paddle.h);
       pGrad.addColorStop(0, '#74b9ff'); pGrad.addColorStop(1, '#0984e3');
       drawRoundRect(paddle.x, paddle.y, paddle.w, paddle.h, 6);
       ctx.fillStyle = pGrad; ctx.fill();
 
+      // Ball
       const bGrad = ctx.createRadialGradient(
         ball.x - ball.r*0.3, ball.y - ball.r*0.3, ball.r*0.1,
         ball.x, ball.y, ball.r);
@@ -245,13 +360,18 @@
       ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2);
       ctx.fillStyle = bGrad; ctx.fill();
 
+      // Overlay screens
       if (gameState === 'idle') {
-        ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
         ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.floor(H*0.07)}px Courier New`;
         ctx.textAlign = 'center';
-        ctx.fillText('BREAKOUT', W/2, H/2 - 20);
-        ctx.font = `${Math.floor(H*0.03)}px Courier New`; ctx.fillStyle = '#aaa';
-        ctx.fillText('Click to start', W/2, H/2 + 30);
+        ctx.fillText('BREAKOUT', W/2, H/2 - 40);
+        ctx.font = `${Math.floor(H*0.025)}px Courier New`; ctx.fillStyle = '#aaa';
+        ctx.fillText('Click to start', W/2, H/2 + 10);
+        ctx.font = `${Math.floor(H*0.02)}px Courier New`; ctx.fillStyle = '#ff6600';
+        ctx.fillText('💣 Bomb bricks blast nearby bricks!', W/2, H/2 + 50);
+        ctx.fillStyle = '#00e5ff';
+        ctx.fillText('⚡ Laser bricks destroy the whole row!', W/2, H/2 + 80);
         ctx.textAlign = 'left';
       }
     }
